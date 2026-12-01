@@ -13,7 +13,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const CurrentSchemaVersion int64 = 114
+const CurrentSchemaVersion int64 = 115
 
 const baselineSchemaChecksum = "sha256:open-ai-canvas-schema-v1-20260830"
 const schemaMigrationAppliedAtIndexChecksum = "sha256:schema-migrations-applied-at-index-v2-20260830"
@@ -408,6 +408,9 @@ var schemaMigrations = []migration{
 			return err
 		}
 		return reconcileAgentStorageUsage(tx)
+	}},
+	{version: 115, name: "connector_oauth", checksum: "sha256:connector-oauth-v115-20261201", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.ConnectorOAuthClient{}, &model.ConnectorOAuthCode{}, &model.ConnectorOAuthToken{})
 	}},
 }
 

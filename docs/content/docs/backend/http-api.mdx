@@ -116,6 +116,25 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 
 安装方式和限制见 [MCP 连接与市场](./agent-mcp)。
 
+## WorkBuddy 连接器（OAuth + MCP）
+
+把画布作为 WorkBuddy 连接器对外提供时，本服务同时扮演 OAuth 授权服务端和 MCP 服务端。授权用授权码 + PKCE（只支持 S256），客户端通过 RFC 7591 动态注册，不签发 `client_secret`；access token 2 小时、refresh token 30 天，刷新即轮换，令牌只存 SHA-256 哈希。
+
+| 接口 | 合同 |
+| --- | --- |
+| `GET /.well-known/oauth-protected-resource`、`/.well-known/oauth-protected-resource/api/mcp` | RFC 9728 资源元数据，`resource` 为 `/api/mcp`，`authorization_servers` 为本服务 |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414 元数据，声明 `authorization_code`、`refresh_token` 与 `S256` |
+| `POST /oauth/register` | `{client_name,redirect_uris}`，返回 `client_id`；回调地址必须是 https 绝对地址，回环地址仅本地放行 |
+| `GET /oauth/authorize` | 渲染同意页；未登录先跳 `/login?next=`；`client_id`、`redirect_uri`、`response_type=code`、`code_challenge` 任一不合法都在渲染前失败 |
+| `POST /oauth/authorize` | `decision=approve` 签发一次性授权码并 302 回 `redirect_uri?code=&state=`；拒绝回 `error=access_denied` |
+| `POST /oauth/token` | 表单或 JSON，`authorization_code` 与 `refresh_token` 两种 grant；错误按 RFC 6749 返回 `error`/`error_description` |
+| `POST /api/mcp` | MCP streamableHttp，`Authorization: Bearer`；实现 `initialize`、`ping`、`tools/list`、`tools/call`，`GET` 返回 405 |
+
+授权码只存哈希，用一条带条件的 `UPDATE` 完成"取用即作废"，并发换票只有一个成功。未认证的 MCP 请求返回 401 并带 `WWW-Authenticate: Bearer resource_metadata=...`，客户端据此发现授权服务器。
+
+工具面分三层：`canvas.read` 读画布与任务、`canvas.write` 改节点与连线、`canvas.generate` 提交生成。工具名与画布 Agent 一致，`canvas_get_state`、`canvas_apply_ops`、`generate_media` 等直接转发到同一套 service 方法，不重写业务逻辑；`create_canvas` 是连接器唯一新增的写入口，只建空画布。工具失败返回 `isError: true` 与稳定错误码（`AUTH_REQUIRED`、`SCOPE_DENIED`、`CANVAS_NOT_FOUND`、`INVALID_ARGUMENT`、`TOOL_FAILED`），未分类错误不透出原始文案。
+
+连接器包、工具清单与上架流程见仓库 `connector/` 目录。
 检测与调用的限频、并发和存储拒绝使用真实 429 / 403 错误，协调器不可用时拒绝新外部操作。管理员资源策略 `task.agentMaxRunsPerUser` 默认 5，范围 1–64；新安装 `task.agentMaxSessions` 默认 8。`GET/PUT /admin/settings/runtime-policy` 的 `resource.agentHistoryMB` 设置每账号 Agent 历史容量（1–999999 MiB；旧配置缺省为 256 MiB），`resource.agentHistoryGlobalMB` 设置所有账号热 Agent 历史池上限（默认 8192 MiB）。热池超限时先整理超过一分钟的旧终态，仍不足才拒绝写入。用户详情 `storageUsage.agentBytes/agentLimitBytes` 显示用量和每账号策略上限，独立于文件空间及 MCP 的 64 MiB 额度。
 
 旧站只设置了每账号额度时，升级后全站热历史池取 8192 MiB 和原每账号额度中的较大值。已显式设置全站额度的站点继续使用原值，管理员保存时全站额度必须大于或等于每账号额度。

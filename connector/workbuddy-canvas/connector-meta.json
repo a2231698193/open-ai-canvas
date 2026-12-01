@@ -1,0 +1,32 @@
+{
+  "name": "灵感画布",
+  "name_zh": "灵感画布",
+  "name_en": "Lingan Canvas",
+  "description": "用自然语言在灵感画布上搭分镜、批量出图出视频。需登录灵感账号，生成按灵感积分计费。",
+  "description_zh": "用自然语言在灵感画布上搭分镜、批量出图出视频。需登录灵感账号，生成按灵感积分计费。",
+  "description_en": "Build storyboards and generate images or videos on your Lingan canvas. Requires a Lingan account; generations are billed in Lingan credits.",
+  "source": "lingan-canvas",
+  "type": "mcp",
+  "auth_mode": "server-side",
+  "version": "1.0.0",
+  "examples_zh": [
+    "看看我最近的画布，把第三幕补成 6 个镜头",
+    "在主角节点旁边加一个图片节点，用 3:4 出四张定妆照",
+    "把画布上的图片节点按依赖关系整理一下位置"
+  ],
+  "examples_en": [
+    "Open my latest canvas and expand act three into six shots",
+    "Add an image node next to the protagonist node and generate four 3:4 portraits",
+    "Arrange the image nodes on my canvas by dependency"
+  ],
+  "minWorkbuddyVersion": "4.24.0",
+  "server_auth": {
+    "auth_type": "mcp_oauth",
+    "data": {
+      "mcp_oauth": {
+        "server_url": "https://linggan.mnix.cn/api/mcp",
+        "scopes": "canvas.read canvas.write canvas.generate"
+      }
+    }
+  }
+}

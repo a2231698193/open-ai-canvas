@@ -5,6 +5,18 @@ description: 影策后端核心持久化表与状态边界
 
 # 后端数据库
 
+## WorkBuddy 连接器授权（Schema 115）
+
+`connector_oauth` 新增三张表，供画布作为 WorkBuddy 连接器对外授权使用：
+
+| 表 | 要点 |
+| --- | --- |
+| `connector_oauth_clients` | RFC 7591 动态注册结果：`id` 即 `client_id`，`redirect_uris_json` 保存精确匹配的回调地址，`token_endpoint_auth_method` 固定 `none` |
+| `connector_oauth_codes` | 一次性授权码，只存 SHA-256 哈希；`consumed_at` 为空才可用，`expires_at` 十分钟 |
+| `connector_oauth_tokens` | access 与 refresh 共用一张表，`kind` 区分；只存哈希，撤销写 `revoked_at` 不做物理删除 |
+
+授权码消费用一条带条件的 `UPDATE`（`consumed_at IS NULL AND expires_at > now`）完成，并发换票只有一个事务能把 `consumed_at` 写成功。令牌查询在仓储层就过滤过期与撤销，调用方拿到记录即可信任。`deleteExpiredConnectorOAuthArtifacts` 由维护流程清理过期行。
+
 ## 官方 v1.8.6–v1.8.7.2（Schema 109–114）
 
 官方 v105–v110 在本仓库顺延为 v109–v114，名称与 checksum 一并改为本地编号：

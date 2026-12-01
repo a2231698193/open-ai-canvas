@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "lingan-canvas": {
+      "type": "streamableHttp",
+      "url": "https://linggan.mnix.cn/api/mcp",
+      "timeout": 60000
+    }
+  }
+}
