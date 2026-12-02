@@ -260,6 +260,13 @@ func cors() (gin.HandlerFunc, error) {
 		return nil, err
 	}
 	return func(c *gin.Context) {
+		// 连接器的浏览器端点（发现元数据、授权页、换票）不属于业务 API：
+		// 它们靠会话 Cookie 的 SameSite 与 PKCE 保护，不参与 CANVAS_CORS_ORIGINS 白名单。
+		// 授权页常被客户端用内嵌 WebView 打开，带 Origin 是常态，按 API 白名单拒绝会直接断掉授权。
+		if isConnectorBrowserPath(c.Request.URL.Path) {
+			c.Next()
+			return
+		}
 		origin := strings.TrimSpace(c.GetHeader("Origin"))
 		if origin != "" && !allowedOriginWithPolicy(c, origin, policy) {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"code": http.StatusForbidden, "data": nil, "msg": "不允许的跨域来源"})
@@ -280,6 +287,12 @@ func cors() (gin.HandlerFunc, error) {
 		}
 		c.Next()
 	}, nil
+}
+
+// isConnectorBrowserPath 覆盖连接器的浏览器端点：RFC 发现元数据与 OAuth 授权/换票。
+// 这些路径由浏览器或服务端直接访问，不受应用 API 的跨域白名单约束。
+func isConnectorBrowserPath(path string) bool {
+	return strings.HasPrefix(path, "/.well-known/") || strings.HasPrefix(path, "/oauth/")
 }
 
 func allowedOrigin(c *gin.Context, origin string) bool {
