@@ -97,7 +97,23 @@ WorkBuddy 云端会依次做：元数据发现 → 动态注册客户端 → 打
 1. 域名已写入 `connector-meta.json` 的 `server_url` 与 `mcp.json` 的 `url`，两处都是 `https://linggan.mnix.cn/api/mcp`。换域名时两处一起改。
 2. **`CANVAS_PUBLIC_BASE_URL=https://linggan.mnix.cn`**：OAuth 元数据里的 `issuer`、`authorization_endpoint`、`token_endpoint` 都由它派生，留空会拼出容器内网地址，客户端直接发现失败。
 3. **nginx 要放行两条根路径**：`/.well-known/` 与 `/oauth/`。仓库 `nginx.conf` 已加 `^~` 前缀代理，落到 `location /` 会回退成 SPA 的 index.html，客户端只会拿到 HTML。
-4. **CDN 要放行 `/.well-known/`**：当前 `https://linggan.mnix.cn/.well-known/` 返回 403、`/.well-known/oauth-authorization-server` 返回 404，是边缘安全加速（ESA）侧的拦截，不是容器。需要在 ESA 的防护/访问控制里对 `/.well-known/*` 放行，否则授权发现无法完成。
+4. **宿主机 nginx 要放行 `/.well-known/`**：生产上 web 容器发布在 `127.0.0.1:3001 -> 3000`，宿主机 nginx 做 TLS 终结。它默认带了一条 `location ^~ /.well-known { root ...; }`（配 HTTPS 证书时常见），会把这个前缀截走，表现为 `/.well-known` 301、`/.well-known/` 403、`/.well-known/oauth-authorization-server` 404，而 `/.well-know` 却能拿到 SPA。要在宿主机 nginx 里改成转发到容器，并保留 acme-challenge：
+
+   ```nginx
+   location ^~ /.well-known/acme-challenge/ {
+       root /var/www/letsencrypt;
+   }
+
+   location ^~ /.well-known/ {
+       proxy_pass http://127.0.0.1:3001;
+       proxy_set_header Host $host;
+       proxy_set_header X-Forwarded-Proto $scheme;
+       proxy_set_header X-Real-IP $remote_addr;
+       proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+   }
+   ```
+
+   nginx 取最长前缀匹配，所以 `acme-challenge` 仍走静态目录，只有 OAuth 元数据进容器。改完 `nginx -t && nginx -s reload`。排查时先直连容器确认：`curl -s http://127.0.0.1:3001/.well-known/oauth-authorization-server`。
 5. 完成授权服务端加白（client_name 与 5 条域名）。
 6. 部署后逐条验证：
    ```bash

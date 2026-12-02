@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"yingce/backend/internal/mcp"
 	"yingce/backend/internal/oauthserver"
@@ -85,6 +86,10 @@ func connectorAuthorizationServerHandler() gin.HandlerFunc {
 // connectorRegisterHandler 实现 RFC 7591 动态客户端注册。
 func connectorRegisterHandler(svc *service.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// 动态注册是公网匿名写入口，每条请求都会落一行客户端记录，必须限频。
+		if !enforceRateLimit(c, "connector-register:"+c.ClientIP(), 30, 10*time.Minute) {
+			return
+		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10)
 		var input struct {
 			ClientName   string   `json:"client_name"`
@@ -108,14 +113,16 @@ func connectorRegisterHandler(svc *service.Service) gin.HandlerFunc {
 func connectorAuthorizePageHandler(svc *service.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		input := connectorAuthorizeInput(c)
-		if _, err := currentUser(c, svc); err != nil {
-			next := c.Request.URL.RequestURI()
-			c.Redirect(http.StatusFound, "/login?next="+url.QueryEscape(next))
-			return
-		}
+		// 先校验请求本身再管登录态：客户端未注册、回调地址不在白名单、缺 PKCE 时
+		// 必须当场失败，不能先跳登录页再报错（RFC 6749 要求在展示界面前完成校验）。
 		target, err := svc.ReviewConnectorAuthorization(input)
 		if err != nil {
 			writeConnectorOAuthError(c, err)
+			return
+		}
+		if _, err := currentUser(c, svc); err != nil {
+			next := c.Request.URL.RequestURI()
+			c.Redirect(http.StatusFound, "/login?next="+url.QueryEscape(next))
 			return
 		}
 		c.Header("Cache-Control", "no-store")
@@ -129,27 +136,27 @@ func connectorAuthorizePageHandler(svc *service.Service) gin.HandlerFunc {
 // connectorAuthorizeDecisionHandler 处理用户同意或拒绝。授权码只在这里签发一次。
 func connectorAuthorizeDecisionHandler(svc *service.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		input := connectorAuthorizeInput(c)
+		target, err := svc.ReviewConnectorAuthorization(input)
+		if err != nil {
+			writeConnectorOAuthError(c, err)
+			return
+		}
 		user, err := currentUser(c, svc)
 		if err != nil {
 			next := c.Request.URL.RequestURI()
 			c.Redirect(http.StatusFound, "/login?next="+url.QueryEscape(next))
 			return
 		}
-		input := connectorAuthorizeInput(c)
 		if strings.TrimSpace(c.PostForm("decision")) != "approve" {
 			// 拒绝也要按协议回到 redirect_uri，否则客户端只能干等超时。
-			target, reviewErr := svc.ReviewConnectorAuthorization(input)
-			if reviewErr != nil {
-				writeConnectorOAuthError(c, reviewErr)
-				return
-			}
 			c.Redirect(http.StatusFound, connectorAuthorizeRedirect(target.RedirectURI, map[string]string{
 				"error": "access_denied",
 				"state": target.State,
 			}))
 			return
 		}
-		target, code, err := svc.GrantConnectorAuthorization(user.ID, input)
+		_, code, err := svc.GrantConnectorAuthorization(user.ID, input)
 		if err != nil {
 			writeConnectorOAuthError(c, err)
 			return
@@ -197,6 +204,9 @@ func connectorAuthorizeRedirect(redirectURI string, params map[string]string) st
 
 func connectorTokenHandler(svc *service.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if !enforceRateLimit(c, "connector-token:"+c.ClientIP(), 120, time.Minute) {
+			return
+		}
 		c.Header("Cache-Control", "no-store")
 		c.Header("Pragma", "no-cache")
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10)
@@ -261,6 +271,9 @@ func connectorMCPHandler(svc *service.Service) gin.HandlerFunc {
 		if err != nil {
 			c.Header("WWW-Authenticate", oauthserver.BearerChallenge(base+"/.well-known/oauth-protected-resource"))
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid_token", "error_description": "访问令牌无效或已过期"})
+			return
+		}
+		if !enforceRateLimit(c, "connector-mcp:"+user.ID, 300, time.Minute) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)

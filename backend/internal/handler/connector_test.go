@@ -62,6 +62,45 @@ func newConnectorHTTPTest(t *testing.T) (*gin.Engine, *gorm.DB) {
 	return router, db
 }
 
+// 校验必须先于登录跳转：否则未注册的回调地址会把用户带去登录页，登录完才报错。
+func TestConnectorAuthorizeValidatesBeforeLogin(t *testing.T) {
+	router, _ := newConnectorHTTPTest(t)
+
+	registerBody := `{"client_name":"WorkBuddy Connector","redirect_uris":["https://cloud.workbuddy.cn/connector/callback"]}`
+	registerReq := httptest.NewRequest(http.MethodPost, "/oauth/register", strings.NewReader(registerBody))
+	registerReq.Header.Set("Content-Type", "application/json")
+	registerOut := httptest.NewRecorder()
+	router.ServeHTTP(registerOut, registerReq)
+	var client struct {
+		ClientID string `json:"client_id"`
+	}
+	if err := json.Unmarshal(registerOut.Body.Bytes(), &client); err != nil || client.ClientID == "" {
+		t.Fatalf("注册失败：%s", registerOut.Body.String())
+	}
+
+	cases := []struct {
+		name string
+		path string
+	}{
+		{"未注册的 client_id", "/oauth/authorize?response_type=code&client_id=bogus&redirect_uri=https%3A%2F%2Fx.com%2Fcb&code_challenge=abc&code_challenge_method=S256"},
+		{"缺少 PKCE", "/oauth/authorize?response_type=code&client_id=" + client.ClientID + "&redirect_uri=https%3A%2F%2Fcloud.workbuddy.cn%2Fconnector%2Fcallback"},
+		{"未注册的回调地址", "/oauth/authorize?response_type=code&client_id=" + client.ClientID + "&redirect_uri=https%3A%2F%2Fevil.example.com%2Fcb&code_challenge=abc&code_challenge_method=S256"},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			out := httptest.NewRecorder()
+			router.ServeHTTP(out, httptest.NewRequest(http.MethodGet, testCase.path, nil))
+			// invalid_client 按 RFC 6749 用 401，其余协议错误用 400；共同点是都不跳登录页。
+			if out.Code != http.StatusBadRequest && out.Code != http.StatusUnauthorized {
+				t.Fatalf("应在登录跳转前直接拒绝，实际 %d %s", out.Code, out.Body.String())
+			}
+			if !strings.Contains(out.Body.String(), `"error"`) {
+				t.Fatalf("应返回 OAuth 错误体，实际 %s", out.Body.String())
+			}
+		})
+	}
+}
+
 func connectorTestSessionCookie() *http.Cookie {
 	return &http.Cookie{Name: service.SessionCookieName, Value: "session.connector-token"}
 }
