@@ -4,9 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -105,6 +107,21 @@ func connectorTestSessionCookie() *http.Cookie {
 	return &http.Cookie{Name: service.SessionCookieName, Value: "session.connector-token"}
 }
 
+// parseConsentHiddenInputs 抽出同意页里的隐藏字段，让测试提交的正是浏览器会提交的内容。
+var consentHiddenInputPattern = regexp.MustCompile(`<input type="hidden" name="([^"]+)" value="([^"]*)">`)
+
+func parseConsentHiddenInputs(t *testing.T, page string) map[string]string {
+	t.Helper()
+	values := make(map[string]string)
+	for _, match := range consentHiddenInputPattern.FindAllStringSubmatch(page, -1) {
+		values[match[1]] = html.UnescapeString(match[2])
+	}
+	if len(values) == 0 {
+		t.Fatalf("同意页没有解析到任何隐藏字段：%s", page)
+	}
+	return values
+}
+
 func TestConnectorOAuthAndMCPOverHTTP(t *testing.T) {
 	router, _ := newConnectorHTTPTest(t)
 
@@ -147,16 +164,15 @@ func TestConnectorOAuthAndMCPOverHTTP(t *testing.T) {
 		t.Fatalf("同意页渲染失败：%d %s", pageOut.Code, pageOut.Body.String())
 	}
 
-	// 3. 同意后跳回回调地址并带授权码
-	form := url.Values{
-		"client_id":             {client.ClientID},
-		"redirect_uri":          {"https://cloud.workbuddy.cn/connector/callback"},
-		"response_type":         {"code"},
-		"scope":                 {"canvas.read canvas.write"},
-		"state":                 {"state-1"},
-		"code_challenge":        {challenge},
-		"code_challenge_method": {"S256"},
-		"decision":              {"approve"},
+	// 3. 同意后跳回回调地址并带授权码。表单必须完全模拟浏览器：
+	// 只提交同意页真实渲染出的隐藏字段，漏字段就会像真实用户一样失败。
+	form := url.Values{}
+	for key, value := range parseConsentHiddenInputs(t, pageOut.Body.String()) {
+		form.Set(key, value)
+	}
+	form.Set("decision", "approve")
+	if form.Get("code_challenge") == "" {
+		t.Fatalf("同意页缺少 code_challenge 隐藏字段：%s", pageOut.Body.String())
 	}
 	approveReq := httptest.NewRequest(http.MethodPost, "/oauth/authorize", strings.NewReader(form.Encode()))
 	approveReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")

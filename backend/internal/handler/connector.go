@@ -399,6 +399,8 @@ button.ghost:hover { color: #1d1d1f; }
   <input type="hidden" name="response_type" value="code">
   <input type="hidden" name="scope" value="{{.Scope}}">
   <input type="hidden" name="state" value="{{.State}}">
+  <input type="hidden" name="code_challenge" value="{{.CodeChallenge}}">
+  <input type="hidden" name="code_challenge_method" value="{{.CodeChallengeMethod}}">
   <div class="actions">
     <button type="submit" name="decision" value="deny" class="ghost">取消</button>
     <button type="submit" name="decision" value="approve" class="primary">同意授权</button>

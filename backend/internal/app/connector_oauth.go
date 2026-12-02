@@ -38,13 +38,16 @@ type ConnectorAuthorizeRequest struct {
 }
 
 // ConnectorAuthorizeTarget 是同意页要展示的信息，也是授权码落库前的校验结果。
+// CodeChallenge 必须原样带回，同意页的提交表单要靠它重新走一遍校验。
 type ConnectorAuthorizeTarget struct {
-	ClientID    string
-	ClientName  string
-	RedirectURI string
-	Scopes      []string
-	Scope       string
-	State       string
+	ClientID            string
+	ClientName          string
+	RedirectURI         string
+	Scopes              []string
+	Scope               string
+	State               string
+	CodeChallenge       string
+	CodeChallengeMethod string
 }
 
 type ConnectorTokenRequest struct {
@@ -117,12 +120,14 @@ func (s *Service) ReviewConnectorAuthorization(input ConnectorAuthorizeRequest) 
 		return nil, err
 	}
 	return &ConnectorAuthorizeTarget{
-		ClientID:    client.ID,
-		ClientName:  client.Name,
-		RedirectURI: redirectURI,
-		Scopes:      oauthserver.SplitScopes(scope),
-		Scope:       scope,
-		State:       input.State,
+		ClientID:            client.ID,
+		ClientName:          client.Name,
+		RedirectURI:         redirectURI,
+		Scopes:              oauthserver.SplitScopes(scope),
+		Scope:               scope,
+		State:               input.State,
+		CodeChallenge:       strings.TrimSpace(input.CodeChallenge),
+		CodeChallengeMethod: "S256",
 	}, nil
 }
 
